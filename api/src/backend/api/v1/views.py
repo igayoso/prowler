@@ -61,6 +61,8 @@ from drf_spectacular.utils import (
 from drf_spectacular.views import SpectacularAPIView
 from drf_spectacular_jsonapi.schemas.openapi import JsonApiAutoSchema
 from rest_framework import permissions, status
+from rest_framework.views import APIView
+from rest_framework.renderers import JSONRenderer
 from rest_framework.decorators import action
 from rest_framework.exceptions import (
     MethodNotAllowed,
@@ -126,8 +128,10 @@ from api.filters import (
     UserFilter,
 )
 from api.models import (
+    ComplianceOverview,
     ComplianceOverviewSummary,
     ComplianceRequirementOverview,
+    ComplianceShare,
     Finding,
     Integration,
     Invitation,
@@ -177,6 +181,7 @@ from api.v1.serializers import (
     ComplianceOverviewDetailThreatscoreSerializer,
     ComplianceOverviewMetadataSerializer,
     ComplianceOverviewSerializer,
+    ComplianceShareSerializer,
     FindingDynamicFilterSerializer,
     FindingMetadataSerializer,
     FindingSerializer,
@@ -220,6 +225,7 @@ from api.v1.serializers import (
     ProviderSecretUpdateSerializer,
     ProviderSerializer,
     ProviderUpdateSerializer,
+    PublicComplianceSerializer,
     ResourceMetadataSerializer,
     ResourceSerializer,
     RoleCreateSerializer,
@@ -798,7 +804,6 @@ class TenantFinishACSView(FinishACSView):
     create=extend_schema(
         tags=["User"],
         summary="Register a new user",
-        description="Create a new user account by providing the necessary registration details.",
     ),
     partial_update=extend_schema(
         tags=["User"],
@@ -5439,3 +5444,214 @@ class MuteRuleViewSet(BaseRLSViewSet):
             data=serializer.data,
             status=status.HTTP_201_CREATED,
         )
+
+
+@extend_schema_view(
+    list=extend_schema(
+        tags=["Compliance Shares"],
+        summary="List compliance shares",
+        description="Retrieve all compliance shares for the current tenant.",
+    ),
+    retrieve=extend_schema(
+        tags=["Compliance Shares"],
+        summary="Retrieve compliance share details",
+        description="Fetch detailed information about a specific compliance share by ID.",
+    ),
+    create=extend_schema(
+        tags=["Compliance Shares"],
+        summary="Create a compliance share",
+        description="Create a public share link for a specific compliance framework and scan. "
+        "Only one share per scan+compliance combination is allowed.",
+    ),
+    partial_update=extend_schema(
+        tags=["Compliance Shares"],
+        summary="Update compliance share",
+        description="Toggle the enabled status of a compliance share.",
+    ),
+    destroy=extend_schema(
+        tags=["Compliance Shares"],
+        summary="Delete a compliance share",
+        description="Remove a compliance share, making it inaccessible via public link.",
+    ),
+)
+class ComplianceShareViewSet(BaseRLSViewSet):
+    """
+    Viewset for managing compliance shares (authenticated).
+    Allows tenants to create, view, and manage public compliance shares.
+    """
+
+    queryset = ComplianceShare.objects.all()
+    serializer_class = ComplianceShareSerializer
+    http_method_names = ["get", "post", "patch", "delete"]
+    ordering = ["-inserted_at"]
+    # RBAC required permissions (same as scans since compliance shares are tied to scans)
+    required_permissions = [Permissions.MANAGE_SCANS]
+
+    def get_queryset(self):
+        queryset = ComplianceShare.objects.filter(
+            tenant_id=self.request.tenant_id
+        ).select_related("scan", "scan__provider", "created_by")
+        
+        # Support filtering by scan_id and compliance_id
+        scan_id = self.request.query_params.get("filter[scan_id]")
+        compliance_id = self.request.query_params.get("filter[compliance_id]")
+        
+        if scan_id:
+            queryset = queryset.filter(scan_id=scan_id)
+        if compliance_id:
+            queryset = queryset.filter(compliance_id=compliance_id)
+        
+        return queryset
+
+    def perform_create(self, serializer):
+        # Set the tenant and created_by automatically
+        serializer.save(
+            tenant_id=self.request.tenant_id, created_by=self.request.user
+        )
+
+
+@extend_schema(
+    tags=["Public"],
+    summary="Get public compliance data",
+    description="Retrieve compliance data via public share token (no authentication required). "
+    "Returns sanitized compliance data without sensitive resource information.",
+    responses={
+        200: OpenApiResponse(
+            response=PublicComplianceSerializer,
+            description="Public compliance data",
+        ),
+        404: OpenApiResponse(description="Share not found or disabled"),
+    },
+)
+class PublicComplianceView(APIView):
+    """
+    Public endpoint for viewing shared compliance data.
+    No authentication required - validates share token.
+    """
+
+    authentication_classes = []
+    permission_classes = [permissions.AllowAny]
+    renderer_classes = [JSONRenderer]
+
+    def get(self, request, share_token):
+        from django.utils import timezone
+
+        # Use admin database to bypass RLS
+        try:
+            share = (
+                ComplianceShare.objects.using(MainRouter.admin_db)
+                .select_related("scan", "scan__provider")
+                .get(share_token=share_token, is_enabled=True)
+            )
+        except ComplianceShare.DoesNotExist:
+            return Response(
+                {"detail": "Share not found or disabled"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        # Update view count and last viewed timestamp
+        share.view_count += 1
+        share.last_viewed_at = timezone.now()
+        share.save(using=MainRouter.admin_db)
+
+        # Fetch and aggregate requirements data across all regions
+        # Group by requirement_id and aggregate the check counts
+        from django.db.models import Max, Sum
+
+        requirements_data = list(
+            ComplianceRequirementOverview.objects.using(MainRouter.admin_db)
+            .filter(
+                scan_id=share.scan_id,
+                compliance_id=share.compliance_id,
+                tenant_id=share.tenant_id,
+            )
+            .values("requirement_id")
+            .annotate(
+                framework=Max("framework"),
+                version=Max("version"),
+                compliance_id=Max("compliance_id"),
+                description=Max("description"),  # Same across all regions
+                total_passed_checks=Sum("passed_checks"),
+                total_failed_checks=Sum("failed_checks"),
+                total_checks=Sum("total_checks"),
+            )
+            .order_by("requirement_id")
+        )
+
+        if not requirements_data:
+            return Response(
+                {"detail": "Compliance data not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        # Get metadata from first requirement
+        first_req = requirements_data[0]
+        framework = first_req["framework"]
+        version = first_req["version"] or ""
+        compliance_id = first_req["compliance_id"]
+
+        # Get the worst status for each requirement across all regions
+        # FAIL takes precedence, then MANUAL, then PASS
+        requirement_statuses = {}
+        for req in (
+            ComplianceRequirementOverview.objects.using(MainRouter.admin_db)
+            .filter(
+                scan_id=share.scan_id,
+                compliance_id=share.compliance_id,
+                tenant_id=share.tenant_id,
+            )
+            .values("requirement_id", "requirement_status")
+        ):
+            req_id = req["requirement_id"]
+            req_status = req["requirement_status"]
+            # FAIL takes precedence, then MANUAL, then PASS
+            if req_id not in requirement_statuses:
+                requirement_statuses[req_id] = req_status
+            elif req_status == "FAIL":
+                requirement_statuses[req_id] = "FAIL"
+            elif req_status == "MANUAL" and requirement_statuses[req_id] == "PASS":
+                requirement_statuses[req_id] = "MANUAL"
+
+        # Build sanitized requirements list
+        sanitized_requirements = [
+            {
+                "id": req["requirement_id"],
+                "description": req["description"] or "",
+                "status": requirement_statuses.get(req["requirement_id"], "PASS"),
+                "checks_passed": req["total_passed_checks"],
+                "checks_failed": req["total_failed_checks"],
+                "total_checks": req["total_checks"],
+            }
+            for req in requirements_data
+        ]
+
+        # Calculate aggregate statistics
+        requirements_passed = sum(
+            1 for r in sanitized_requirements if r["status"] == "PASS"
+        )
+        requirements_failed = sum(
+            1 for r in sanitized_requirements if r["status"] == "FAIL"
+        )
+        requirements_manual = sum(
+            1 for r in sanitized_requirements if r["status"] == "MANUAL"
+        )
+
+        # Build response
+        response_data = {
+            "compliance_id": compliance_id,
+            "framework": framework,
+            "version": version,
+            "description": "",  # Not available in requirements table
+            "scan_completed_at": share.scan.completed_at,
+            "provider_type": share.scan.provider.provider.lower(),
+            "requirements_passed": requirements_passed,
+            "requirements_failed": requirements_failed,
+            "requirements_manual": requirements_manual,
+            "total_requirements": len(sanitized_requirements),
+            "requirements": sanitized_requirements,
+        }
+
+        serializer = PublicComplianceSerializer(data=response_data)
+        serializer.is_valid(raise_exception=True)
+
+        return Response(serializer.data, status=status.HTTP_200_OK)

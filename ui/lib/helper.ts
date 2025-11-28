@@ -13,7 +13,25 @@ import {
 import { AuthSocialProvider, MetaDataProps, PermissionInfo } from "@/types";
 
 export const baseUrl = process.env.AUTH_URL || "http://localhost:3000";
-export const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
+
+/**
+ * Get the API base URL, using different URLs for server-side vs client-side
+ * - Server-side (SSR): Uses Docker internal network (api-dev:8081)
+ * - Client-side (Browser): Uses localhost for host machine access
+ */
+export const getApiBaseUrl = (): string => {
+  // Check if running on server or client
+  if (typeof window === "undefined") {
+    // Server-side: use Docker internal network
+    return process.env.NEXT_PUBLIC_API_BASE_URL || "http://api-dev:8081/api/v1";
+  }
+  // Client-side: use localhost for browser access
+  return process.env.NEXT_PUBLIC_API_BASE_URL_CLIENT || "http://localhost:8081/api/v1";
+};
+
+// For server actions and SSR, this will be the server URL
+// For client components, this will be the client URL
+export const apiBaseUrl = getApiBaseUrl();
 
 /**
  * Extracts a form value from a FormData object

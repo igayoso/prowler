@@ -21,6 +21,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from api.db_router import MainRouter
 from api.exceptions import ConflictException
 from api.models import (
+    ComplianceShare,
     Finding,
     Integration,
     IntegrationProviderRelationship,
@@ -3722,3 +3723,89 @@ class ThreatScoreSnapshotSerializer(RLSSerializer):
         if getattr(obj, "_aggregated", False):
             return "n/a"
         return str(obj.id)
+
+
+# Compliance Shares
+
+
+class ComplianceShareSerializer(serializers.ModelSerializer):
+    """
+    Serializer for ComplianceShare model.
+    Manages public sharing of compliance results with token-based access.
+    """
+
+    share_url = serializers.SerializerMethodField()
+    embed_code = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ComplianceShare
+        fields = [
+            "id",
+            "scan",
+            "compliance_id",
+            "share_token",
+            "is_enabled",
+            "view_count",
+            "last_viewed_at",
+            "inserted_at",
+            "updated_at",
+            "share_url",
+            "embed_code",
+        ]
+        read_only_fields = [
+            "id",
+            "share_token",
+            "view_count",
+            "last_viewed_at",
+            "inserted_at",
+            "updated_at",
+        ]
+        extra_kwargs = {
+            "scan": {"read_only": False, "required": True},
+            "compliance_id": {"read_only": False, "required": True},
+            "is_enabled": {"required": False},
+        }
+
+    class JSONAPIMeta:
+        resource_name = "compliance-shares"
+
+    def get_share_url(self, obj):
+        """Generate the public share URL"""
+        from django.conf import settings
+
+        base_url = getattr(settings, "AUTH_URL", "http://localhost:3000")
+        return f"{base_url}/shared/compliance/{obj.share_token}"
+
+    def get_embed_code(self, obj):
+        """Generate iframe embed code for external websites"""
+        share_url = self.get_share_url(obj)
+        return f'<iframe src="{share_url}" width="100%" height="800" frameborder="0"></iframe>'
+
+
+class PublicComplianceSerializer(serializers.Serializer):
+    """
+    Serializer for public compliance data (unauthenticated access).
+    Returns sanitized compliance data without sensitive information.
+    """
+
+    # Compliance metadata
+    compliance_id = serializers.CharField()
+    framework = serializers.CharField()
+    version = serializers.CharField(allow_blank=True)
+    description = serializers.CharField(allow_blank=True)
+
+    # Scan metadata
+    scan_completed_at = serializers.DateTimeField()
+    provider_type = serializers.CharField()
+
+    # Aggregate statistics
+    requirements_passed = serializers.IntegerField()
+    requirements_failed = serializers.IntegerField()
+    requirements_manual = serializers.IntegerField()
+    total_requirements = serializers.IntegerField()
+
+    # Requirements breakdown (sanitized)
+    requirements = serializers.ListField()
+
+    class JSONAPIMeta:
+        resource_name = "public-compliance"

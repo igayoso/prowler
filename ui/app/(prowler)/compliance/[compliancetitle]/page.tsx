@@ -10,6 +10,7 @@ import {
   ClientAccordionWrapper,
   ComplianceDownloadButton,
   ComplianceHeader,
+  ComplianceShareButton,
   RequirementsStatusCard,
   RequirementsStatusCardSkeleton,
   // SectionsFailureRateCard,
@@ -109,12 +110,18 @@ export default async function ComplianceDetail({
           const framework = attributesData?.data?.[0]?.attributes?.framework;
           const reportType = getReportTypeForFramework(framework);
 
-          return selectedScanId && reportType ? (
-            <div className="flex-shrink-0 pt-1">
-              <ComplianceDownloadButton
+          return selectedScanId ? (
+            <div className="flex gap-2 flex-shrink-0 pt-1">
+              <ComplianceShareButton
                 scanId={selectedScanId}
-                reportType={reportType}
+                complianceId={complianceId}
               />
+              {reportType && (
+                <ComplianceDownloadButton
+                  scanId={selectedScanId}
+                  reportType={reportType}
+                />
+              )}
             </div>
           ) : null;
         })()}

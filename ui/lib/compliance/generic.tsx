@@ -246,6 +246,7 @@ export const toAccordionItems = (
           key: baseKey,
           title: (
             <ComplianceAccordionRequirementTitle
+              key={`${baseKey}-title`}
               type=""
               name={control.label}
               status={requirement.status as FindingStatus}
@@ -253,6 +254,7 @@ export const toAccordionItems = (
           ),
           content: (
             <ClientAccordionContent
+              key={`${baseKey}-content`}
               requirement={requirement}
               scanId={scanId || ""}
               framework={framework.name}

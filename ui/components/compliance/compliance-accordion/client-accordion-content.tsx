@@ -102,10 +102,6 @@ export const ClientAccordionContent = ({
   }, [requirement, scanId, pageNumber, sort, region, disableFindings]);
 
   const renderDetails = () => {
-    if (!complianceId) {
-      return null;
-    }
-
     const mapper = getComplianceMapper(framework);
     const detailsComponent = mapper.getDetailsComponent(requirement);
 
@@ -117,7 +113,9 @@ export const ClientAccordionContent = ({
       <div className="w-full">
         {renderDetails()}
         <p className="mt-3 mb-1 text-sm font-medium text-gray-800 dark:text-gray-200">
-          ⚠️ This requirement has no checks; therefore, there are no findings.
+          {scanId 
+            ? "⚠️ This requirement has no checks; therefore, there are no findings."
+            : "ℹ️ Detailed findings have been hidden for security in this public report."}
         </p>
       </div>
     );

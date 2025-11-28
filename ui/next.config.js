@@ -44,6 +44,10 @@ const nextConfig = {
   turbopack: {
     root: __dirname,
   },
+  env: {
+    NEXT_PUBLIC_API_BASE_URL: process.env.NEXT_PUBLIC_API_BASE_URL,
+    NEXT_PUBLIC_API_BASE_URL_CLIENT: process.env.NEXT_PUBLIC_API_BASE_URL_CLIENT,
+  },
   async headers() {
     const sentryEndpoint = getSentryReportEndpoint();
     const headers = [

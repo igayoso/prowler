@@ -2405,3 +2405,96 @@ class ThreatScoreSnapshot(RowLevelSecurityProtectedModel):
 
     class JSONAPIMeta:
         resource_name = "threatscore-snapshots"
+
+
+class ComplianceShare(RowLevelSecurityProtectedModel):
+    """
+    Model to manage public sharing of compliance results.
+    Allows tenants to generate shareable links for compliance frameworks.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    inserted_at = models.DateTimeField(auto_now_add=True, editable=False)
+    updated_at = models.DateTimeField(auto_now=True, editable=False)
+
+    scan = models.ForeignKey(
+        Scan,
+        on_delete=models.CASCADE,
+        related_name="compliance_shares",
+        related_query_name="compliance_share",
+        help_text="The scan whose compliance data is being shared",
+    )
+
+    compliance_id = models.CharField(
+        max_length=100,
+        blank=False,
+        null=False,
+        help_text="Compliance framework ID (e.g., 'gdpr_aws', 'cis_1.4_aws')",
+    )
+
+    share_token = models.CharField(
+        max_length=14,
+        unique=True,
+        default=generate_random_token,
+        editable=False,
+        help_text="Unique token for public access to this compliance share",
+    )
+
+    is_enabled = models.BooleanField(
+        default=True,
+        help_text="Whether this share is currently active and accessible",
+    )
+
+    view_count = models.IntegerField(
+        default=0,
+        help_text="Number of times this share has been viewed",
+    )
+
+    last_viewed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Timestamp of the most recent view of this share",
+    )
+
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="created_compliance_shares",
+        help_text="User who created this share",
+    )
+
+    def __str__(self):
+        return f"Share {self.share_token} for {self.compliance_id} (Scan: {self.scan_id})"
+
+    class Meta(RowLevelSecurityProtectedModel.Meta):
+        db_table = "compliance_shares"
+
+        constraints = [
+            models.UniqueConstraint(
+                fields=("tenant_id", "scan_id", "compliance_id"),
+                name="unique_compliance_share_per_scan",
+            ),
+            RowLevelSecurityConstraint(
+                field="tenant_id",
+                name="rls_on_%(class)s",
+                statements=["SELECT", "INSERT", "UPDATE", "DELETE"],
+            ),
+        ]
+
+        indexes = [
+            models.Index(
+                fields=["share_token"],
+                name="compliance_share_token_idx",
+            ),
+            models.Index(
+                fields=["tenant_id", "scan_id"],
+                name="compliance_share_t_scan_idx",
+            ),
+            models.Index(
+                fields=["tenant_id", "compliance_id"],
+                name="compliance_share_t_comp_idx",
+            ),
+        ]
+
+    class JSONAPIMeta:
+        resource_name = "compliance-shares"

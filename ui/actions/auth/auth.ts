@@ -3,7 +3,7 @@
 import { AuthError } from "next-auth";
 
 import { signIn, signOut } from "@/auth.config";
-import { apiBaseUrl } from "@/lib";
+import { getApiBaseUrl } from "@/lib";
 import { addAuthEvent } from "@/lib/sentry-breadcrumbs";
 import type { SignInFormData, SignUpFormData } from "@/types";
 
@@ -48,7 +48,7 @@ export async function authenticate(
 }
 
 export const createNewUser = async (formData: SignUpFormData) => {
-  const url = new URL(`${apiBaseUrl}/users`);
+  const url = new URL(`${getApiBaseUrl()}/users`);
 
   if (formData.invitationToken) {
     url.searchParams.append("invitation_token", formData.invitationToken);
@@ -95,7 +95,7 @@ export const createNewUser = async (formData: SignUpFormData) => {
 };
 
 export const getToken = async (formData: SignInFormData) => {
-  const url = new URL(`${apiBaseUrl}/tokens`);
+  const url = new URL(`${getApiBaseUrl()}/tokens`);
 
   const bodyData = {
     data: {
@@ -133,7 +133,7 @@ export const getToken = async (formData: SignInFormData) => {
 };
 
 export const getUserByMe = async (accessToken: string) => {
-  const url = new URL(`${apiBaseUrl}/users/me?include=roles`);
+  const url = new URL(`${getApiBaseUrl()}/users/me?include=roles`);
 
   try {
     const response = await fetch(url.toString(), {

@@ -5,6 +5,7 @@ from rest_framework_nested import routers
 
 from api.v1.views import (
     ComplianceOverviewViewSet,
+    ComplianceShareViewSet,
     CustomSAMLLoginView,
     CustomTokenObtainView,
     CustomTokenRefreshView,
@@ -28,6 +29,7 @@ from api.v1.views import (
     ProviderGroupViewSet,
     ProviderSecretViewSet,
     ProviderViewSet,
+    PublicComplianceView,
     ResourceViewSet,
     RoleProviderGroupRelationshipView,
     RoleViewSet,
@@ -59,6 +61,9 @@ router.register(r"findings", FindingViewSet, basename="finding")
 router.register(r"roles", RoleViewSet, basename="role")
 router.register(
     r"compliance-overviews", ComplianceOverviewViewSet, basename="complianceoverview"
+)
+router.register(
+    r"compliance-shares", ComplianceShareViewSet, basename="complianceshare"
 )
 router.register(r"overviews", OverviewViewSet, basename="overview")
 router.register(r"schedules", ScheduleViewSet, basename="schedule")
@@ -191,6 +196,12 @@ urlpatterns = [
     path("tokens/saml", SAMLTokenValidateView.as_view(), name="token-saml"),
     path("tokens/google", GoogleSocialLoginView.as_view(), name="token-google"),
     path("tokens/github", GithubSocialLoginView.as_view(), name="token-github"),
+    # Public compliance share endpoint (no auth required)
+    path(
+        "public/compliance/<str:share_token>",
+        PublicComplianceView.as_view(),
+        name="public-compliance",
+    ),
     path("", include(router.urls)),
     path("", include(tenants_router.urls)),
     path("", include(users_router.urls)),
